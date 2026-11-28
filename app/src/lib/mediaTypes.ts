@@ -60,7 +60,9 @@ async function flush(): Promise<void> {
   flushing = true;
   // The same batch size the durations use, and for the same reason: these are short
   // strings rather than decrypted images, and most of a batch costs the sidecar nothing.
-  const BATCH = 24;
+  // A hundred is a fast scroll's worth in one call. The ones that miss the cache are one
+  // node lookup together, which the SDK pages itself, well inside the call's deadline.
+  const BATCH = 100;
   while (pending.size > 0) {
     // Stand aside while a photo is open. It needs the one channel for its full-res load,
     // and a play icon on a cell behind it can wait.

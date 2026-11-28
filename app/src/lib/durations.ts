@@ -68,7 +68,7 @@ async function flush(): Promise<void> {
   flushing = true;
   // Larger than the thumbnail batch: these are numbers rather than decrypted images,
   // and most of a batch is answered from the sidecar's cache with no work at all.
-  const BATCH = 24;
+  const BATCH = 100;
   while (pending.size > 0) {
     // Stand aside while a photo is open. It needs the one channel for its full-res
     // load, and a pill on a cell behind it can wait.
