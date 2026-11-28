@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { unwarmedBatches, warmWholeBatch } from "./warmBatches";
+import { WARM_BATCH_MAX, WARM_BATCH_MIN, nextWarmBatchSize, unwarmedBatches, warmWholeBatch } from "./warmBatches";
 
 describe("the thumbnail warmer's batches", () => {
   it("goes through the library in order, a batch at a time", () => {
@@ -43,6 +43,27 @@ describe("the thumbnail warmer's batches", () => {
 
   it("gives nothing once everything is warm", () => {
     expect([...unwarmedBatches(["a"], new Set(["a"]), 4)]).toEqual([]);
+  });
+
+  it("reads a size that changes during the pass for each new batch", () => {
+    let size = 1;
+    const batches = unwarmedBatches(["a", "b", "c", "d", "e", "f"], new Set(), () => size);
+    expect(batches.next().value).toEqual(["a"]);
+    size = 3;
+    expect(batches.next().value).toEqual(["b", "c", "d"]);
+    size = 2;
+    expect([...batches]).toEqual([["e", "f"]]);
+  });
+});
+
+describe("the thumbnail warmer's batch size", () => {
+  it("doubles through what is already cached, up to the cap", () => {
+    expect(nextWarmBatchSize(WARM_BATCH_MIN, true)).toBe(WARM_BATCH_MIN * 2);
+    expect(nextWarmBatchSize(WARM_BATCH_MAX, true)).toBe(WARM_BATCH_MAX);
+  });
+
+  it("drops back to the smallest once a batch needed a fetch", () => {
+    expect(nextWarmBatchSize(WARM_BATCH_MAX, false)).toBe(WARM_BATCH_MIN);
   });
 });
 

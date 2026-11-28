@@ -206,7 +206,7 @@ import { isMac, isWindows } from "../lib/platform";
 import { onThisDay, seasons } from "../lib/memories";
 import { matchTheme, pillsByItself, themeEntries, themeNameKey, themePhotos, THEME_ROW_LIMIT, type ThemesReply } from "../lib/themes";
 import { dropPreview, prefetchAfter } from "../lib/previewStore";
-import { unwarmedBatches, warmWholeBatch } from "../lib/warmBatches";
+import { WARM_BATCH_MIN, nextWarmBatchSize, unwarmedBatches, warmWholeBatch } from "../lib/warmBatches";
 import { forgetNames } from "../lib/photoNames";
 import "../styles/Photos.css";
 
@@ -748,8 +748,10 @@ export function Photos({
     (async () => {
       // Kept small so one uninterruptible warm request is only ever a few
       // thumbnails: an interactive call waits at most one short batch, not twelve.
-      const BATCH = 4;
-      for (const batch of unwarmedBatches(uids, warmedRef.current, BATCH)) {
+      // Through a stretch that is already cached nothing is fetched, so there the
+      // batch grows and the pause goes, and a warm library is not walked four at a time.
+      let size = WARM_BATCH_MIN;
+      for (const batch of unwarmedBatches(uids, warmedRef.current, () => size)) {
         if (stop.signal.aborted) break;
         // Stand aside while a photo is open, the mount is hydrating, or another
         // view is on screen and wants the channel for its own data.
@@ -764,15 +766,33 @@ export function Photos({
         // what the batch now has cached, so a batch is asked for again until all of it is
         // ready, and remembered only then. One that stops getting further (a photo with
         // no thumbnail, a stalled fetch) is left for a later pass to try again.
-        try {
-          const whole = await warmWholeBatch(batch, (uids) =>
-            rpc<{ ready: number }>("warmThumbnails", { uids }, { signal: stop.signal }),
-          );
-          if (whole) for (const uid of batch) warmedRef.current.add(uid);
-        } catch {
-          /* keep warming the rest; a batch let go of is warmed by the next pass */
+        let asks = 0;
+        const warmOne = async (uids: readonly string[]): Promise<boolean> => {
+          try {
+            const whole = await warmWholeBatch(uids, (u) => {
+              asks++;
+              return rpc<{ ready: number }>("warmThumbnails", { uids: u }, { signal: stop.signal });
+            });
+            if (whole) for (const uid of uids) warmedRef.current.add(uid);
+            return whole;
+          } catch {
+            /* keep warming the rest; a batch let go of is warmed by the next pass */
+            return false;
+          }
+        };
+        const whole = await warmOne(batch);
+        const cached = whole && asks === 1;
+        if (!whole && batch.length > WARM_BATCH_MIN) {
+          // A grown batch can hold more misses than its few asks fetch: go back over it
+          // at the smallest size, as the warmer walks any stretch that is not cached.
+          for (const small of unwarmedBatches(batch, warmedRef.current, WARM_BATCH_MIN)) {
+            if (stop.signal.aborted) break;
+            await new Promise((r) => setTimeout(r, 400));
+            await warmOne(small);
+          }
         }
-        await new Promise((r) => setTimeout(r, 400)); // yield to on-screen requests
+        size = nextWarmBatchSize(size, cached);
+        if (!cached) await new Promise((r) => setTimeout(r, 400)); // yield to on-screen requests
       }
     })();
     return () => {
